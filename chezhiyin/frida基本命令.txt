@@ -1,0 +1,375 @@
+1.熟悉frida的命令行
+-1.1 分析代码pwd
+-1.2 算法还原
+-1.3 unidbg补环境 
+2.分析trace的代码
+-2.1 关键的代码
+-2.2 hook还原
+com.che168.autotradercloud
+frida -U -f com.example.app -l script.js --no-pause
+
+3.常见算法的hook脚本
+-3.1 Base64编解码hook
+```javascript
+Java.perform(function() {
+    // Hook Android Base64 encoding/decoding
+    var Base64 = Java.use('android.util.Base64');
+    
+    // Hook encode method
+    Base64.encodeToString.overload('[B', 'int').implementation = function(data, flags) {
+        console.log("[+] Base64.encodeToString called");
+        var result = this.encodeToString(data, flags);
+        console.log("[+] Input (hex): " + bytesToHex(data));
+        console.log("[+] Output: " + result);
+        return result;
+    };
+    
+    // Hook decode method
+    Base64.decode.overload('java.lang.String', 'int').implementation = function(str, flags) {
+        console.log("[+] Base64.decode called");
+        console.log("[+] Input: " + str);
+        var result = this.decode(str, flags);
+        console.log("[+] Output (hex): " + bytesToHex(result));
+        return result;
+    };
+    
+    // Helper function to convert byte array to hex string
+    function bytesToHex(bytes) {
+        var hex = '';
+        for (var i = 0; i < bytes.length; i++) {
+            hex += ('0' + (bytes[i] & 0xFF).toString(16)).slice(-2);
+        }
+        return hex;
+    }
+});
+```
+
+-3.2 AES加解密hook
+```javascript
+Java.perform(function() {
+    // Hook Cipher class for AES operations
+    var Cipher = Java.use('javax.crypto.Cipher');
+    
+    Cipher.getInstance.overload('java.lang.String').implementation = function(transformation) {
+        console.log("[+] Cipher.getInstance called with: " + transformation);
+        return this.getInstance(transformation);
+    };
+    
+    Cipher.init.overload('int', 'java.security.Key').implementation = function(opmode, key) {
+        console.log("[+] Cipher.init called, mode: " + opmode + " (1=Encrypt, 2=Decrypt)");
+        var keyBytes = Java.cast(key, Java.use('javax.crypto.spec.SecretKeySpec')).getEncoded();
+        console.log("[+] Key (hex): " + bytesToHex(keyBytes));
+        return this.init(opmode, key);
+    };
+    
+    Cipher.doFinal.overload('[B').implementation = function(input) {
+        console.log("[+] Cipher.doFinal called");
+        console.log("[+] Input (hex): " + bytesToHex(input));
+        var output = this.doFinal(input);
+        console.log("[+] Output (hex): " + bytesToHex(output));
+        return output;
+    };
+    
+    function bytesToHex(bytes) {
+        var hex = '';
+        for (var i = 0; i < bytes.length; i++) {
+            hex += ('0' + (bytes[i] & 0xFF).toString(16)).slice(-2);
+        }
+        return hex;
+    }
+});
+```
+
+-3.3 RSA加解密hook
+```javascript
+Java.perform(function() {
+    // Hook RSA Cipher operations
+    var Cipher = Java.use('javax.crypto.Cipher');
+    
+    Cipher.getInstance.overload('java.lang.String').implementation = function(transformation) {
+        if (transformation.indexOf("RSA") !== -1) {
+            console.log("[+] RSA Cipher.getInstance called with: " + transformation);
+        }
+        return this.getInstance(transformation);
+    };
+    
+    Cipher.init.overload('int', 'java.security.Key').implementation = function(opmode, key) {
+        if (key.getClass().getName().indexOf("RSA") !== -1) {
+            console.log("[+] RSA Cipher.init called, mode: " + opmode + " (1=Encrypt, 2=Decrypt)");
+        }
+        return this.init(opmode, key);
+    };
+    
+    Cipher.doFinal.overload('[B').implementation = function(input) {
+        if (this.getAlgorithm().indexOf("RSA") !== -1) {
+            console.log("[+] RSA Cipher.doFinal called");
+            console.log("[+] Input (hex): " + bytesToHex(input));
+            var output = this.doFinal(input);
+            console.log("[+] Output (hex): " + bytesToHex(output));
+            return output;
+        }
+        return this.doFinal(input);
+    };
+    
+    function bytesToHex(bytes) {
+        var hex = '';
+        for (var i = 0; i < bytes.length; i++) {
+            hex += ('0' + (bytes[i] & 0xFF).toString(16)).slice(-2);
+        }
+        return hex;
+    }
+});
+```
+
+-3.4 MD5/SHA哈希算法hook
+```javascript
+Java.perform(function() {
+    // Hook MessageDigest for MD5, SHA-1, SHA-256 etc.
+    var MessageDigest = Java.use('java.security.MessageDigest');
+    
+    MessageDigest.getInstance.overload('java.lang.String').implementation = function(algorithm) {
+        console.log("[+] MessageDigest.getInstance called with: " + algorithm);
+        return this.getInstance(algorithm);
+    };
+    
+    MessageDigest.update.overload('[B').implementation = function(input) {
+        console.log("[+] MessageDigest.update called");
+        console.log("[+] Algorithm: " + this.getAlgorithm());
+        console.log("[+] Input (hex): " + bytesToHex(input));
+        return this.update(input);
+    };
+    
+    MessageDigest.digest.overload().implementation = function() {
+        console.log("[+] MessageDigest.digest called");
+        console.log("[+] Algorithm: " + this.getAlgorithm());
+        var result = this.digest();
+        console.log("[+] Result (hex): " + bytesToHex(result));
+        return result;
+    };
+    
+    function bytesToHex(bytes) {
+        var hex = '';
+        for (var i = 0; i < bytes.length; i++) {
+            hex += ('0' + (bytes[i] & 0xFF).toString(16)).slice(-2);
+        }
+        return hex;
+    }
+});
+```
+
+-3.5 HMAC算法hook
+```javascript
+Java.perform(function() {
+    // Hook Mac class for HMAC operations
+    var Mac = Java.use('javax.crypto.Mac');
+    
+    Mac.getInstance.overload('java.lang.String').implementation = function(algorithm) {
+        console.log("[+] Mac.getInstance called with: " + algorithm);
+        return this.getInstance(algorithm);
+    };
+    
+    Mac.init.overload('java.security.Key').implementation = function(key) {
+        console.log("[+] Mac.init called");
+        var keyBytes = Java.cast(key, Java.use('javax.crypto.spec.SecretKeySpec')).getEncoded();
+        console.log("[+] Key (hex): " + bytesToHex(keyBytes));
+        console.log("[+] Algorithm: " + this.getAlgorithm());
+        return this.init(key);
+    };
+    
+    Mac.doFinal.overload('[B').implementation = function(input) {
+        console.log("[+] Mac.doFinal called");
+        console.log("[+] Input (hex): " + bytesToHex(input));
+        var result = this.doFinal(input);
+        console.log("[+] Result (hex): " + bytesToHex(result));
+        return result;
+    };
+    
+    function bytesToHex(bytes) {
+        var hex = '';
+        for (var i = 0; i < bytes.length; i++) {
+            hex += ('0' + (bytes[i] & 0xFF).toString(16)).slice(-2);
+        }
+        return hex;
+    }
+});
+```
+
+-3.6 自定义native算法hook
+```javascript
+Interceptor.attach(Module.findExportByName(null, "JNI_函数名"), {
+    onEnter: function(args) {
+        console.log("[+] Native 函数被调用");
+        // 保存参数以便在onLeave中使用
+        this.arg0 = args[0];
+        this.arg1 = args[1];
+        
+        // 如果参数是字符串
+        if (args[1] != null) {
+            var str = Memory.readUtf8String(args[1]);
+            console.log("[+] 输入参数: " + str);
+        }
+        
+        // 如果参数是字节数组
+        if (args[1] != null) {
+            var size = Memory.readInt(args[2]);
+            var buffer = Memory.readByteArray(args[1], size);
+            console.log("[+] 输入数据 (hex): " + hexdump(buffer));
+        }
+    },
+    onLeave: function(retval) {
+        // 处理返回值
+        console.log("[+] 函数返回: " + retval);
+        
+        // 如果返回值是指针
+        if (!retval.isNull()) {
+            var result = Memory.readByteArray(retval, 64); // 假设结果长度为64字节
+            console.log("[+] 返回数据 (hex): " + hexdump(result));
+        }
+    }
+});
+```
+
+-3.7 通用字符串加密函数hook
+```javascript
+Java.perform(function() {
+    // 假设有一个自定义的加密类
+    var EncryptionClass = Java.use("com.example.app.EncryptionUtil");
+    
+    // 拦截所有可能的加密方法
+    EncryptionClass.encrypt.overload('java.lang.String').implementation = function(plaintext) {
+        console.log("[+] 加密方法被调用");
+        console.log("[+] 明文: " + plaintext);
+        var result = this.encrypt(plaintext);
+        console.log("[+] 密文: " + result);
+        return result;
+    };
+    
+    EncryptionClass.decrypt.overload('java.lang.String').implementation = function(ciphertext) {
+        console.log("[+] 解密方法被调用");
+        console.log("[+] 密文: " + ciphertext);
+        var result = this.decrypt(ciphertext);
+        console.log("[+] 明文: " + result);
+        return result;
+    };
+});
+```
+
+-3.8 SSL/TLS流量hook
+```javascript
+Java.perform(function() {
+    // Hook SSLOutputStream write methods
+    var SSLOutputStream = Java.use('com.android.org.conscrypt.OpenSSLSocketImpl$SSLOutputStream');
+    
+    SSLOutputStream.write.overload('[B', 'int', 'int').implementation = function(buffer, offset, length) {
+        var data = Java.array('byte', buffer);
+        var strData = "";
+        for (var i = offset; i < offset + length; i++) {
+            strData += String.fromCharCode(data[i] & 0xff);
+        }
+        
+        console.log("[+] SSL Write (发送数据):");
+        console.log("-------------------------------------------");
+        console.log(strData);
+        console.log("-------------------------------------------");
+        
+        return this.write(buffer, offset, length);
+    };
+    
+    // Hook SSLInputStream read methods
+    var SSLInputStream = Java.use('com.android.org.conscrypt.OpenSSLSocketImpl$SSLInputStream');
+    
+    SSLInputStream.read.overload('[B', 'int', 'int').implementation = function(buffer, offset, length) {
+        var ret = this.read(buffer, offset, length);
+        
+        if (ret > 0) {
+            var data = Java.array('byte', buffer);
+            var strData = "";
+            for (var i = offset; i < offset + ret; i++) {
+                strData += String.fromCharCode(data[i] & 0xff);
+            }
+            
+            console.log("[+] SSL Read (接收数据):");
+            console.log("-------------------------------------------");
+            console.log(strData);
+            console.log("-------------------------------------------");
+        }
+        
+        return ret;
+    };
+});
+```
+
+4.使用Frida命令
+-4.1 附加到正在运行的进程
+frida -U -p <PID> -l script.js
+
+-4.2 启动应用并附加
+frida -U -f <package_name> -l script.js
+
+-4.3 多文件附加
+frida -U -f <package_name> -l script1.js -l script2.js -l script3.js
+
+-4.4 查看所有运行的进程
+frida-ps -U
+
+-4.5 查看已安装的应用
+frida-ps -Uai    com.xingin.xhs
+
+-4.6 生成脚本模板
+frida-trace -U -i "函数名" <package_name>
+
+-4.7 附加到正在运行的应用
+frida -U -n <package_name> -l script.js
+
+5.常见问题解决
+-5.1 触发事件没有显示
+1) 确认hook的类名和方法名是否正确，可以使用Java.enumerateLoadedClasses()查看已加载的类
+```javascript
+Java.perform(function() {
+    Java.enumerateLoadedClasses({
+        onMatch: function(className) {
+            if (className.includes("关键词")) {
+                console.log(className);
+            }
+        },
+        onComplete: function() {}
+    });
+});
+```
+
+2) 确认hook的方法是否被调用，可以在应用中手动触发相关功能
+
+3) 检查方法重载是否正确，可以使用overload.implementation或直接打印方法重载信息
+```javascript
+Java.perform(function() {
+    var targetClass = Java.use("com.example.TargetClass");
+    console.log("可用的方法重载:");
+    console.log(targetClass.targetMethod.overloads.toString());
+});
+```
+
+4) 使用try-catch捕获异常，查看具体错误
+```javascript
+Java.perform(function() {
+    try {
+        var targetClass = Java.use("com.example.TargetClass");
+        targetClass.targetMethod.implementation = function() {
+            console.log("方法被调用");
+            return this.targetMethod();
+        };
+    } catch(e) {
+        console.log("Hook失败: " + e);
+    }
+});
+```
+
+5) 确认应用是否使用了混淆或者反调试技术
+
+6) 使用setTimeout延迟hook，等待类完全加载
+```javascript
+setTimeout(function() {
+    Java.perform(function() {
+        // Hook代码
+    });
+}, 2000); // 延迟2秒
+```
